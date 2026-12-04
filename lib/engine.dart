@@ -64,7 +64,7 @@ class Engine {
   late AppSettings settings;
   double submitDelayMean = 65, submitDelaySigma = 10;
   final Random random;
-  final ai = AiAnswerService();
+  final AiAnswerService ai;
   final _images = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 15),
@@ -103,8 +103,10 @@ class Engine {
     this.apiFactory,
     this.connectionFactory,
     this.startPoller = true,
+    String? aiProxy,
     Random? random,
-  }) : random = random ?? Random.secure();
+  }) : random = random ?? Random.secure(),
+       ai = AiAnswerService(proxy: aiProxy);
 
   void log(String text, {bool ok = true}) {
     logs.add(LogEntry(text, ok));
@@ -323,11 +325,11 @@ class Engine {
 
       void onEvent(Json event) {
         if (room.ended && event['op'] != 'hello') return;
-        room.queue = room.queue
-            .then((_) => process(room, event))
-            .catchError((Object e) {
-              log('${lesson.title}：处理 ${event['op']} 失败：$e', ok: false);
-            });
+        room.queue = room.queue.then((_) => process(room, event)).catchError((
+          Object e,
+        ) {
+          log('${lesson.title}：处理 ${event['op']} 失败：$e', ok: false);
+        });
       }
 
       room.connection =
@@ -403,7 +405,9 @@ class Engine {
       if (startPoller) {
         Timer(const Duration(minutes: 3), () {
           unawaited(
-            syncLibrary(onlyLessons: {room.lesson.id}).catchError((Object _) {}),
+            syncLibrary(
+              onlyLessons: {room.lesson.id},
+            ).catchError((Object _) {}),
           );
         });
       }
@@ -556,7 +560,8 @@ class Engine {
       room.connection?.requestProblemInfo(id);
       return;
     }
-    if (!fromTimeline) log('${room.lesson.title}：老师发布了${state.question.typeLabel}');
+    if (!fromTimeline)
+      log('${room.lesson.title}：老师发布了${state.question.typeLabel}');
     _evaluate(room, state);
   }
 
@@ -745,7 +750,9 @@ class Engine {
       state.submitted = true;
       state.answeredAt = DateTime.now();
       state.status = '已作答';
-      log('${room.lesson.title}：已提交${state.question.typeLabel}答案 ${state.answerText}');
+      log(
+        '${room.lesson.title}：已提交${state.question.typeLabel}答案 ${state.answerText}',
+      );
     } catch (e) {
       state.status = '提交失败：$e';
       log('${room.lesson.title}：提交失败：$e', ok: false);
@@ -849,7 +856,14 @@ class Engine {
   // ---------------------------------------------------------------- views
 
   static String _render(dynamic answer) {
-    if (answer is List) return answer.map(str).join(answer.length > 1 && answer.every((e) => str(e).length == 1) ? '' : '；');
+    if (answer is List)
+      return answer
+          .map(str)
+          .join(
+            answer.length > 1 && answer.every((e) => str(e).length == 1)
+                ? ''
+                : '；',
+          );
     if (answer is Map) return str(answer['content']);
     return str(answer);
   }
@@ -954,10 +968,7 @@ class Engine {
       'changedAt': room.slideChangedAt?.toIso8601String(),
       'slides': [
         for (final s in deck.slides)
-          {
-            'url': s.imageUrl,
-            'question': s.question?.typeLabel,
-          },
+          {'url': s.imageUrl, 'question': s.question?.typeLabel},
       ],
     };
   }

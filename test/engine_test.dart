@@ -208,7 +208,13 @@ void main() {
         'op': 'hello',
         'timeline': [
           {'type': 'slide', 'pres': 'deck1', 'si': 2},
-          {'type': 'problem', 'prob': 'p1', 'pres': 'deck1', 'dt': dt, 'limit': 60},
+          {
+            'type': 'problem',
+            'prob': 'p1',
+            'pres': 'deck1',
+            'dt': dt,
+            'limit': 60,
+          },
         ],
       });
       expect(h.connections.single.requestedProblems, ['p1']);
@@ -261,10 +267,7 @@ void main() {
         'op': 'presentationupdated',
         'presentation': 'deck1',
       });
-      expect(
-        h.api.calls.where((c) => c == 'presentation:deck1'),
-        hasLength(2),
-      );
+      expect(h.api.calls.where((c) => c == 'presentation:deck1'), hasLength(2));
       expect(h.connections.single.timelineRequests, 1);
     });
   });
@@ -284,12 +287,14 @@ void main() {
         final body = await utf8.decodeStream(r);
         r.response.headers.contentType = ContentType.json;
         if (r.uri.path == '/v1/models') {
-          r.response.write(jsonEncode({
-            'data': [
-              {'id': 'model-a'},
-              {'id': 'model-b'},
-            ],
-          }));
+          r.response.write(
+            jsonEncode({
+              'data': [
+                {'id': 'model-a'},
+                {'id': 'model-b'},
+              ],
+            }),
+          );
         } else if (r.uri.path == '/v1/chat/completions') {
           requests.add(object(jsonDecode(body)));
           if (failuresBeforeSuccess > 0) {
@@ -297,13 +302,15 @@ void main() {
             r.response.statusCode = 500;
             r.response.write('{}');
           } else {
-            r.response.write(jsonEncode({
-              'choices': [
-                {
-                  'message': {'content': reply},
-                },
-              ],
-            }));
+            r.response.write(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': reply},
+                  },
+                ],
+              }),
+            );
           }
         } else {
           r.response.statusCode = 404;
@@ -366,10 +373,18 @@ void main() {
 
     test('获取模型时使用面板上未保存的 base_url，掩码 key 回退到已保存值', () async {
       final h = await Harness.create();
-      h.engine.settings.apiKey = 'sk-saved';
+      h.engine.settings
+        ..baseUrl = ''
+        ..apiKey = 'sk-saved';
       expect(
         () => h.engine.aiModels(),
-        throwsA(isA<ApiFailure>().having((e) => e.message, 'message', contains('base_url'))),
+        throwsA(
+          isA<ApiFailure>().having(
+            (e) => e.message,
+            'message',
+            contains('base_url'),
+          ),
+        ),
       );
       final models = await h.engine.aiModels(
         baseUrl: 'http://127.0.0.1:${ai.port}',
@@ -379,13 +394,45 @@ void main() {
       expect(h.engine.settings.baseUrl, isEmpty, reason: '获取模型不应修改已保存设置');
     });
 
+    test('AI 请求使用配置的 HTTP 代理', () async {
+      final seen = <Uri>[];
+      final proxy = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      proxy.listen((r) async {
+        seen.add(r.uri);
+        r.response.headers.contentType = ContentType.json;
+        r.response.write(
+          jsonEncode({
+            'data': [
+              {'id': 'via-proxy'},
+            ],
+          }),
+        );
+        await r.response.close();
+      });
+      try {
+        final models = await AiAnswerService(
+          proxy: 'http://127.0.0.1:${proxy.port}',
+        ).models(baseUrl: 'http://ai.invalid/v1', apiKey: 'test');
+        expect(models, ['via-proxy']);
+        expect(seen.single.toString(), 'http://ai.invalid/v1/models');
+      } finally {
+        await proxy.close(force: true);
+      }
+    });
+
     test('不带 /v1 的 base_url（如 https://api.deepseek.com）会补全为 /v1', () {
       expect(
-        AiAnswerService.endpoint('https://api.deepseek.com', 'models').toString(),
+        AiAnswerService.endpoint(
+          'https://api.deepseek.com',
+          'models',
+        ).toString(),
         'https://api.deepseek.com/v1/models',
       );
       expect(
-        AiAnswerService.endpoint('https://api.deepseek.com/v1/', 'chat/completions').toString(),
+        AiAnswerService.endpoint(
+          'https://api.deepseek.com/v1/',
+          'chat/completions',
+        ).toString(),
         'https://api.deepseek.com/v1/chat/completions',
       );
     });
@@ -460,10 +507,7 @@ void main() {
 
     test('已登录时禁止切换服务端和重复扫码', () async {
       final h = await Harness.create();
-      expect(
-        () => h.engine.selectServer('hetang'),
-        throwsA(isA<ApiFailure>()),
-      );
+      expect(() => h.engine.selectServer('hetang'), throwsA(isA<ApiFailure>()));
       expect(() => h.engine.startQr(), throwsA(isA<ApiFailure>()));
     });
 
@@ -483,14 +527,12 @@ void main() {
 
     test('未知服务端被拒绝', () async {
       final h = await Harness.create(loggedIn: false);
-      expect(
-        () => h.engine.selectServer('nope'),
-        throwsA(isA<ApiFailure>()),
-      );
+      expect(() => h.engine.selectServer('nope'), throwsA(isA<ApiFailure>()));
     });
 
     test('设置视图隐藏 api_key，掩码值不会覆盖原密钥，数值被限制范围', () async {
       final h = await Harness.create();
+      expect(h.engine.settings.baseUrl, defaultAiBaseUrl);
       await h.engine.updateSettings({
         'apiKey': 'sk-secret-abcd',
         'submitDelayMean': 99999,
@@ -605,7 +647,11 @@ void main() {
     test('课堂结束后不再输出课件', () async {
       final h = await Harness.create();
       final room = await h.enter();
-      await h.engine.process(room, {'op': 'hello', 'presentation': 'deck1', 'slideindex': 1});
+      await h.engine.process(room, {
+        'op': 'hello',
+        'presentation': 'deck1',
+        'slideindex': 1,
+      });
       await h.engine.process(room, {'op': 'lessonfinished'});
       expect(h.engine.snapshot()['rooms'][0]['deck'], isNull);
     });
@@ -785,8 +831,11 @@ void main() {
       final reloaded = Store(h.store.file.parent.path);
       await reloaded.load();
       expect(reloaded.submitDelay, (mean: 50.0, sigma: 8.0));
-      final engine = Engine(reloaded, startPoller: false,
-          apiFactory: (server, _) => FakeApi(server));
+      final engine = Engine(
+        reloaded,
+        startPoller: false,
+        apiFactory: (server, _) => FakeApi(server),
+      );
       await engine.start();
       expect(engine.submitDelayMean, 50);
       expect(engine.submitDelaySigma, 8);
@@ -794,23 +843,6 @@ void main() {
   });
 
   group('存储', () {
-    test('密码校验与持久化', () async {
-      final dir = await Directory.systemTemp.createTemp('ykt_store_');
-      final store = Store(dir.path);
-      await store.load();
-      expect(store.hasPassword, isFalse);
-      expect(await store.verifyPassword('anything'), isFalse);
-      await store.setPassword('correct-horse-battery');
-      expect(await store.verifyPassword('correct-horse-battery'), isTrue);
-      expect(await store.verifyPassword('correct-horse-batterz'), isFalse);
-      expect(await store.verifyPassword(''), isFalse);
-      final raw = await store.file.readAsString();
-      expect(raw, isNot(contains('correct-horse')));
-      final again = Store(dir.path);
-      await again.load();
-      expect(await again.verifyPassword('correct-horse-battery'), isTrue);
-    });
-
     test('Cookie 按服务端分别保存，清空后删除', () async {
       final dir = await Directory.systemTemp.createTemp('ykt_store_');
       final store = Store(dir.path);
@@ -825,7 +857,10 @@ void main() {
     test('启动时有失效 Cookie 会清除会话', () async {
       final dir = await Directory.systemTemp.createTemp('ykt_store_');
       final store = Store(dir.path);
-      await store.setCookies(RainServer.standard, '["sessionid=x; Domain=www.yuketang.cn"]');
+      await store.setCookies(
+        RainServer.standard,
+        '["sessionid=x; Domain=www.yuketang.cn"]',
+      );
       final engine = Engine(
         store,
         startPoller: false,

@@ -1,22 +1,48 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:html/parser.dart' as html;
 import '../domain/models.dart';
 import 'ai_request_scheduler.dart';
 
 class AiAnswerService {
   final Dio _client;
-  AiAnswerService({Dio? client})
-    : _client =
-          client ??
-          Dio(
-            BaseOptions(
-              connectTimeout: const Duration(seconds: 20),
-              receiveTimeout: const Duration(seconds: 90),
-              sendTimeout: const Duration(seconds: 60),
-            ),
-          );
+  AiAnswerService({Dio? client, String? proxy})
+    : _client = client ?? _defaultClient(proxy);
+
+  static Dio _defaultClient(String? proxy) {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 20),
+        receiveTimeout: const Duration(seconds: 90),
+        sendTimeout: const Duration(seconds: 60),
+      ),
+    );
+    final value = proxy?.trim() ?? '';
+    if (value.isEmpty) return dio;
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        uri.scheme != 'http' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      throw const ApiFailure(
+        'YKT_AI_PROXY 必须是 HTTP 代理地址，例如 http://127.0.0.1:18081',
+      );
+    }
+    dio.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () {
+        final client = HttpClient();
+        client.findProxy = (_) => 'PROXY ${uri.host}:${uri.port}';
+        return client;
+      },
+    );
+    return dio;
+  }
 
   static Uri endpoint(String baseUrl, String resource) {
     var uri = Uri.tryParse(baseUrl.trim());

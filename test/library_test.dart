@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
+import 'package:ykt_server/accounts.dart';
 import 'package:ykt_server/core/domain/models.dart';
+import 'package:ykt_server/engine.dart';
 import 'package:ykt_server/library.dart';
 import 'package:ykt_server/web.dart';
 
@@ -92,7 +94,10 @@ void main() {
     final lessons = course['lessons'] as List;
     expect(lessons.map((l) => l['title']), contains('第一次课'));
     // Newest lesson first.
-    expect(integer(lessons.first['startedAt']), greaterThan(integer(lessons.last['startedAt'])));
+    expect(
+      integer(lessons.first['startedAt']),
+      greaterThan(integer(lessons.last['startedAt'])),
+    );
     final deck = (await s.lib.deck('100'))!;
     expect(deck['title'], '课件 100');
     expect(deck['course'], '组合数学');
@@ -111,7 +116,10 @@ void main() {
     expect(q['sendTime'], 1795758221659);
     expect(slides.first['question'], isNull);
     // The persisted file never keeps expiring CDN links.
-    expect(await File('${s.lib.root.path}/decks/100.json').readAsString(), isNot(contains('auth_key')));
+    expect(
+      await File('${s.lib.root.path}/decks/100.json').readAsString(),
+      isNot(contains('auth_key')),
+    );
   });
 
   test('旧课完整缓存后跳过，近两天的课重新同步，正在上的课不同步', () async {
@@ -135,7 +143,12 @@ void main() {
     await s.lib.sync();
     final deck = (await s.lib.deck('100'))!;
     expect(deck['slides'][1]['image'], '');
-    expect(s.lib.indexView()['courses'][0]['lessons'].firstWhere((l) => l['id'] == 'H1')['decks'][0]['complete'], isFalse);
+    expect(
+      s.lib.indexView()['courses'][0]['lessons'].firstWhere(
+        (l) => l['id'] == 'H1',
+      )['decks'][0]['complete'],
+      isFalse,
+    );
     s.failingImages = {};
     s.downloads.clear();
     await s.lib.sync();
@@ -181,7 +194,11 @@ void main() {
   test('索引重启后仍可读取', () async {
     final s = await setup();
     await s.lib.sync();
-    final reopened = Library(s.lib.root.path, api: () => s.h.engine.api, log: s.h.engine.log);
+    final reopened = Library(
+      s.lib.root.path,
+      api: () => s.h.engine.api,
+      log: s.h.engine.log,
+    );
     await reopened.load();
     expect(reopened.indexView()['courses'][0]['lessons'], hasLength(3));
     expect(reopened.lastSync, isNotNull);
@@ -200,10 +217,14 @@ void main() {
     late Setup s;
     late HttpServer server;
     late HttpClient client;
+    late Accounts accounts;
+    late Map<String, Engine> engines;
     String? cookie;
 
     Future<HttpClientResponse> get(String path, {bool auth = true}) async {
-      final req = await client.getUrl(Uri.parse('http://127.0.0.1:${server.port}$path'));
+      final req = await client.getUrl(
+        Uri.parse('http://127.0.0.1:${server.port}$path'),
+      );
       if (auth && cookie != null) req.headers.set('Cookie', cookie!);
       return req.close();
     }
@@ -212,11 +233,24 @@ void main() {
       s = await setup();
       s.h.engine.library = s.lib;
       await s.lib.sync();
-      server = await WebServer(s.h.engine, s.h.store, 0, loginDelay: Duration.zero).start();
+      accounts = Accounts(s.h.store.file.parent.path);
+      await accounts.load();
+      await accounts.setPassword('alice', 'correct-horse-battery');
+      engines = {'alice': s.h.engine};
+      server = await WebServer(
+        engines,
+        accounts,
+        0,
+        loginDelay: Duration.zero,
+      ).start();
       client = HttpClient();
-      final req = await client.postUrl(Uri.parse('http://127.0.0.1:${server.port}/api/auth/login'));
+      final req = await client.postUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/api/auth/login'),
+      );
       req.headers.set('X-Ykt', '1');
-      req.write(jsonEncode({'password': 'correct-horse-battery'}));
+      req.write(
+        jsonEncode({'username': 'alice', 'password': 'correct-horse-battery'}),
+      );
       final res = await req.close();
       await res.drain<void>();
       cookie = res.headers['set-cookie']!.single.split(';').first;
@@ -225,6 +259,7 @@ void main() {
     tearDown(() async {
       client.close(force: true);
       await server.close(force: true);
+      await s.h.engine.dispose();
     });
 
     test('页面公开，数据和图片需要登录', () async {
@@ -246,7 +281,7 @@ void main() {
       final img = await get('/ppt/img/100/1.jpg');
       expect(img.statusCode, 200);
       expect(img.headers.contentType?.mimeType, 'image/jpeg');
-      expect(img.headers.value('cache-control'), contains('private'));
+      expect(img.headers.value('cache-control'), 'no-store');
       final bytes = await img.fold<List<int>>([], (a, b) => a..addAll(b));
       expect(bytes, jpeg);
       expect((await get('/api/ppt/decks/999')).statusCode, 404);
@@ -254,13 +289,57 @@ void main() {
       expect((await get('/ppt/img/100/99.jpg')).statusCode, 404);
     });
 
+    test('相同课件 ID 的图片按网站账号隔离', () async {
+      final other = await setup();
+      try {
+        other.h.engine.library = other.lib;
+        await other.lib.sync();
+        await accounts.setPassword('bob', 'correct-horse-battery');
+        engines['bob'] = other.h.engine;
+        final otherBytes = [...jpeg, 9, 10];
+        await File(
+          '${other.lib.root.path}/decks/100/1.jpg',
+        ).writeAsBytes(otherBytes, flush: true);
+
+        final req = await client.postUrl(
+          Uri.parse('http://127.0.0.1:${server.port}/api/auth/login'),
+        );
+        req.headers.set('X-Ykt', '1');
+        req.write(
+          jsonEncode({'username': 'bob', 'password': 'correct-horse-battery'}),
+        );
+        final res = await req.close();
+        await res.drain<void>();
+        final aliceCookie = cookie!;
+        cookie = res.headers['set-cookie']!.single.split(';').first;
+        final bobImage = await get('/ppt/img/100/1.jpg');
+        expect(
+          await bobImage.fold<List<int>>([], (a, b) => a..addAll(b)),
+          otherBytes,
+        );
+
+        cookie = aliceCookie;
+        final aliceImage = await get('/ppt/img/100/1.jpg');
+        expect(
+          await aliceImage.fold<List<int>>([], (a, b) => a..addAll(b)),
+          jpeg,
+        );
+      } finally {
+        await other.h.engine.dispose();
+      }
+    });
+
     test('手动同步接口需要 X-Ykt 头', () async {
-      final req = await client.postUrl(Uri.parse('http://127.0.0.1:${server.port}/api/ppt/sync'));
+      final req = await client.postUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/api/ppt/sync'),
+      );
       req.headers.set('Cookie', cookie!);
       final res = await req.close();
       expect(res.statusCode, 403);
       await res.drain<void>();
-      final ok = await client.postUrl(Uri.parse('http://127.0.0.1:${server.port}/api/ppt/sync'));
+      final ok = await client.postUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/api/ppt/sync'),
+      );
       ok
         ..headers.set('Cookie', cookie!)
         ..headers.set('X-Ykt', '1');
@@ -268,5 +347,30 @@ void main() {
       expect(r2.statusCode, 200);
       await r2.drain<void>();
     });
+  });
+
+  test('课件库根目录按预创建网站账号隔离', () async {
+    final root = await Directory.systemTemp.createTemp('ykt_users_');
+    final alice = await Harness.create(directory: '${root.path}/users/alice');
+    final bob = await Harness.create(directory: '${root.path}/users/bob');
+    try {
+      await alice.engine.openLibrary();
+      await bob.engine.openLibrary();
+      expect(
+        alice.engine.library!.root.path,
+        endsWith('/users/alice/ppt/standard_u1'),
+      );
+      expect(
+        bob.engine.library!.root.path,
+        endsWith('/users/bob/ppt/standard_u1'),
+      );
+      expect(
+        alice.engine.library!.root.path,
+        isNot(bob.engine.library!.root.path),
+      );
+    } finally {
+      await alice.engine.dispose();
+      await bob.engine.dispose();
+    }
   });
 }

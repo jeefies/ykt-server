@@ -1,5 +1,5 @@
 name: ykt_server
-description: ykt_helper 的无界面服务端，提供单账号网页面板。
+description: ykt_helper 的无界面服务端，提供按预创建账号隔离的网页面板。
 publish_to: none
 version: 1.2.0
 environment:

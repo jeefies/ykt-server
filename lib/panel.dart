@@ -15,6 +15,7 @@ const panelHtml = r'''<!doctype html>
 <div id="login" class="login hidden">
   <form id="loginForm" class="card login-card elevated">
     <div class="brand"><span class="logo">雨</span><div><h1>雨课堂助手</h1><p class="dim">服务端面板</p></div></div>
+    <label class="field"><input id="username" type="text" placeholder=" " autocomplete="username" required><span>面板账号</span></label>
     <label class="field"><input id="password" type="password" placeholder=" " autocomplete="current-password" required><span>面板密码</span></label>
     <button type="submit" class="btn filled">进入面板</button>
     <p id="loginError" class="error-text"></p>
@@ -25,6 +26,7 @@ const panelHtml = r'''<!doctype html>
     <span class="logo small">雨</span>
     <h1>雨课堂助手</h1>
     <span id="connection" class="chip"></span>
+    <span id="panelAccount" class="chip plain"></span>
     <span class="spacer"></span>
     <span id="refreshInfo" class="dim small-text"></span>
     <a class="btn text" href="/ppt">课件库</a>
@@ -321,21 +323,42 @@ async function act(method, path, body, okText, button) {
 
 function showLogin() {
   clearInterval(timer);
+  timer = null;
+  state = null;
+  settingsDirty = false;
+  deckKey = null;
+  setFollow(true);
   $('app').classList.add('hidden');
   $('login').classList.remove('hidden');
+  $('panelAccount').textContent = '';
+  $('connection').textContent = '';
+  $('connection').className = 'chip';
+  $('refreshInfo').textContent = '';
+  $('dirty').classList.add('hidden');
+  for (const id of ['account', 'lessons', 'rooms', 'logs', 'settings', 'screen']) $(id).replaceChildren();
+  $('deckInfo').textContent = '';
+  $('deckInfo').classList.add('hidden');
+  $('deckTitle').textContent = '';
+  $('loginError').textContent = '';
+  $('password').value = '';
   $('password').focus();
 }
 
-async function showApp() {
+async function showApp(auth) {
+  $('panelAccount').textContent = '当前账号：' + auth.username;
   $('login').classList.add('hidden');
   $('app').classList.remove('hidden');
   await poll();
+  if ($('app').classList.contains('hidden')) return;
   clearInterval(timer);
   timer = setInterval(poll, 2000);
 }
 
 async function poll() {
-  try { render(await api('GET', '/api/state')); } catch (e) {}
+  try {
+    const s = await api('GET', '/api/state');
+    if (!$('app').classList.contains('hidden')) render(s);
+  } catch (e) {}
 }
 
 const fmtClock = (ms) => ms ? new Date(ms).toLocaleTimeString('zh-CN', { hour12: false }) : '—';
@@ -524,7 +547,7 @@ const groups = [
     ['_fixed2', 'pair', [['fixedJudgmentAnswer', '判断（A 正确 / B 错误）'], ['fixedSubjectiveAnswer', '主观题']]],
   ] },
   { title: 'AI', wide: true, fields: [
-    ['_ai1', 'pair', [['baseUrl', 'base_url'], ['apiKey', 'api_key（留空则不修改）', 'password']]],
+    ['_ai1', 'pair', [['baseUrl', 'base_url（默认 Tongji-Relay）'], ['apiKey', 'api_key（留空则不修改）', 'password']]],
     ['model', 'model', '模型'],
     ['_ai2', 'pair', [['slideScope', '发送课件', 'select', [['none', '不发送'], ['current', '当前页'], ['currentAndNext', '当前页和下一页'], ['all', '全部']]], ['aiMaxRetries', '最大重试次数', 'number']]],
     ['customPrompt', 'textarea', '提示词（{question} 会替换为题目）'],
@@ -608,14 +631,14 @@ $('loginForm').addEventListener('submit', async (e) => {
   $('loginError').textContent = '';
   const button = e.submitter; if (button) button.disabled = true;
   try {
-    await api('POST', '/api/auth/login', { password: $('password').value });
+    await api('POST', '/api/auth/login', { username: $('username').value, password: $('password').value });
     $('password').value = '';
-    showApp();
+    location.reload();
   } catch (err) { $('loginError').textContent = err.message; }
   finally { if (button) button.disabled = false; }
 });
-$('panelLogout').addEventListener('click', async () => { await api('POST', '/api/auth/logout').catch(() => {}); showLogin(); });
+$('panelLogout').addEventListener('click', async () => { await api('POST', '/api/auth/logout').catch(() => {}); location.reload(); });
 $('refresh').addEventListener('click', (e) => act('POST', '/api/refresh', undefined, '已刷新', e.currentTarget));
 
-api('GET', '/api/auth/status').then(s => s.authed ? showApp() : showLogin()).catch(showLogin);
+api('GET', '/api/auth/status').then(s => s.authed ? showApp(s) : showLogin()).catch(showLogin);
 ''';

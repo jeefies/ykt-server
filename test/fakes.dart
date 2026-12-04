@@ -229,11 +229,16 @@ class Harness {
   final connections = <FakeConnection>[];
   Harness._(this.store, this.engine, this.api);
 
-  static Future<Harness> create({bool loggedIn = true}) async {
-    final dir = await Directory.systemTemp.createTemp('ykt_test_');
+  static Future<Harness> create({
+    bool loggedIn = true,
+    String? directory,
+  }) async {
+    final dir = directory == null
+        ? await Directory.systemTemp.createTemp('ykt_test_')
+        : Directory(directory);
+    await dir.create(recursive: true);
     final store = Store(dir.path);
     await store.load();
-    await store.setPassword('correct-horse-battery');
     late Harness harness;
     FakeApi? api;
     final engine = Engine(

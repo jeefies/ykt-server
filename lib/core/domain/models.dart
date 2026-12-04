@@ -288,6 +288,7 @@ enum BackgroundServiceMode { native, silentAudio, pictureInPicture, location }
 
 const serviceTimeoutOptions = [0, 10, 120, 1440];
 
+const defaultAiBaseUrl = 'https://agi.tongji.edu.cn/v1';
 const defaultAiPrompt = '请使用最简洁的回答完成这道题，不要使用markdown，若为选择题则只回答选项：{question}';
 const defaultSlidePrompt = '可以参考课程课件进行完成，若有多道题目则仅完成我要求你回答的题目';
 const defaultFixedSingleAnswer = 'A';
@@ -336,7 +337,7 @@ class AppSettings {
     String? fixedMultipleAnswer,
     this.fixedJudgmentAnswer = defaultFixedJudgmentAnswer,
     String? fixedSubjectiveAnswer,
-    this.baseUrl = '',
+    this.baseUrl = defaultAiBaseUrl,
     this.apiKey = '',
     this.model = '',
     this.customPrompt = defaultAiPrompt,
@@ -447,7 +448,9 @@ class AppSettings {
     fixedSubjectiveAnswer: json.containsKey('fixedSubjectiveAnswer')
         ? str(json['fixedSubjectiveAnswer'])
         : null,
-    baseUrl: str(json['baseUrl']),
+    baseUrl: str(json['baseUrl']).trim().isEmpty
+        ? defaultAiBaseUrl
+        : str(json['baseUrl']),
     apiKey: str(json['apiKey']),
     model: str(json['model']),
     customPrompt: json.containsKey('customPrompt')

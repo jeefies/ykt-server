@@ -50,6 +50,7 @@ const pptJs = r'''
 'use strict';
 const $ = (id) => document.getElementById(id);
 let index = null, current = null, onlyQuestions = false, pollTimer = null;
+let authUsername = null, authChecking = false, reloading = false;
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -82,8 +83,32 @@ async function api(method, path) {
 }
 
 function showLogin() {
+  clearTimeout(pollTimer);
+  pollTimer = null;
   $('lib').classList.add('hidden');
   $('needLogin').classList.remove('hidden');
+}
+
+async function checkAuth() {
+  if (authChecking || reloading) return false;
+  authChecking = true;
+  try {
+    const s = await api('GET', '/api/auth/status');
+    if (!s.authed) { showLogin(); return false; }
+    if (authUsername !== null && authUsername !== s.username) {
+      reloading = true;
+      location.reload();
+      return false;
+    }
+    authUsername = s.username;
+    return true;
+  } finally {
+    authChecking = false;
+  }
+}
+
+function verifyAuth() {
+  checkAuth().catch(() => showLogin());
 }
 
 const fmtDate = (ms) => ms ? new Date(ms).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric', weekday: 'short' }) : '';
@@ -91,6 +116,7 @@ const fmtDateTime = (ms) => ms ? new Date(ms).toLocaleString('zh-CN', { hour12: 
 
 async function loadIndex() {
   index = await api('GET', '/api/ppt');
+  if ($('lib').classList.contains('hidden')) return;
   renderStatus();
   renderTree();
   const running = index.status && index.status.running;
@@ -218,11 +244,12 @@ $('sync').addEventListener('click', async () => {
   } catch (e) { snackbar(e.message, true); }
 });
 window.addEventListener('hashchange', route);
+window.addEventListener('focus', verifyAuth);
+window.addEventListener('pageshow', verifyAuth);
 
 (async () => {
   try {
-    const s = await api('GET', '/api/auth/status');
-    if (!s.authed) return showLogin();
+    if (!await checkAuth()) return;
     $('lib').classList.remove('hidden');
     await loadIndex();
     route();
